@@ -16,6 +16,9 @@ from alembic import context
 from app.core.database import Base
 from app.domain.auth.models import User 
 
+from app.domain.auth.models import User
+from app.domain.courses.models import Course, Module, Lesson
+
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
