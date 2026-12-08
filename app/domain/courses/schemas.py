@@ -2,6 +2,25 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 
+# --- Lesson Document Schemas ---
+class LessonDocumentResponse(BaseModel):
+    id: int
+    lesson_id: int
+    original_filename: str
+    file_type: str
+    mime_type: str
+    size_bytes: int
+    status: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DocumentDownloadResponse(BaseModel):
+    url: str
+    expires_in: int
+
+
 # --- Lesson Schemas ---
 class LessonCreate(BaseModel):
     title: str
@@ -13,6 +32,7 @@ class LessonCreate(BaseModel):
 class LessonResponse(LessonCreate):
     id: int
     module_id: int
+    documents: list[LessonDocumentResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
 

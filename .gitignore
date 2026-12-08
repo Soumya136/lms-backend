@@ -25,3 +25,5 @@ htmlcov/
 *.swo
 .DS_Store
 Thumbs.db
+
+status.md

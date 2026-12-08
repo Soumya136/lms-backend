@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     # Redis / Celery
     REDIS_URI: str = "redis://localhost:6379/0"
 
+    # Supabase Storage (lesson documents)
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "lesson-documents"
+    MAX_UPLOAD_SIZE: int = 20  # MB
+
     class Config:
         case_sensitive = True
         env_file = ".env"

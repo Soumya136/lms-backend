@@ -1,8 +1,14 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+import logging
+
 from app.core.config import settings
+from app.core.storage import StorageError
 from app.domain.auth.routes import router as auth_router
 from app.domain.courses.routes import router as courses_router
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -17,6 +23,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.exception_handler(StorageError)
+async def storage_error_handler(request: Request, exc: StorageError):
+    logger.error("Storage error: %s", exc)
+    return JSONResponse(status_code=502, content={"detail": "File storage service error. Please try again."})
+
 
 @app.get("/health")
 async def health_check():

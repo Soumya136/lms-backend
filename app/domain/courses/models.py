@@ -49,3 +49,39 @@ class Lesson(Base):
 
     # Relationships
     module = relationship("Module", back_populates="lessons")
+    documents = relationship(
+        "LessonDocument",
+        back_populates="lesson",
+        cascade="all, delete-orphan",
+        order_by="LessonDocument.id",
+    )
+
+
+class LessonDocument(Base):
+    """A source document (PDF / DOCX / MD) attached to a lesson.
+
+    Files live in Supabase Storage; `status` tracks the (future) parsing /
+    question-generation pipeline: pending -> processing -> processed | failed.
+    """
+    __tablename__ = "lesson_documents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    lesson_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("lessons.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    uploaded_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(10), nullable=False)  # pdf | docx | md
+    mime_type: Mapped[str] = mapped_column(String(150), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_path: Mapped[str] = mapped_column(String(500), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending", index=True)
+    extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    lesson = relationship("Lesson", back_populates="documents")
