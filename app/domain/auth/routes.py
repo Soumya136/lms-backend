@@ -1,25 +1,65 @@
-from datetime import timedelta
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.config import settings
+
 from app.core.database import get_db
-from app.core.security import create_access_token
+from app.domain.auth.dependencies import get_current_user
 from app.domain.auth.models import User
 from app.domain.auth.schemas import (
+    LogoutRequest,
+    RefreshRequest,
+    Token,
     UserCreate,
     UserLogin,
     UserResponse,
-    Token,
 )
 from app.domain.auth.service import (
-    get_user_by_email,
-    create_user,
+    InvalidRefreshToken,
+    TokenPair,
     authenticate_user,
+    create_user,
+    get_user_by_email,
+    issue_token_pair,
+    revoke_all_user_tokens,
+    revoke_refresh_token,
+    rotate_refresh_token,
 )
-from app.domain.auth.deps import get_current_active_user
 
 router = APIRouter()
+
+
+def _client_meta(request: Request) -> dict:
+    return {
+        "user_agent": request.headers.get("user-agent"),
+        "ip_address": request.client.host if request.client else None,
+    }
+
+
+def _to_token(pair: TokenPair) -> Token:
+    return Token(
+        access_token=pair.access_token,
+        refresh_token=pair.refresh_token,
+        token_type="bearer",
+        expires_in=pair.expires_in,
+        user=pair.user,
+    )
+
+
+async def _login(db: AsyncSession, request: Request, email: str, password: str) -> Token:
+    user = await authenticate_user(db, email=email, password=password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Inactive user account.",
+        )
+    pair = await issue_token_pair(db, user, **_client_meta(request))
+    return _to_token(pair)
 
 
 @router.post(
@@ -50,32 +90,11 @@ async def register(
 )
 async def login(
     user_in: UserLogin,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Standard JSON login endpoint for web and mobile frontends."""
-    user = await authenticate_user(db, email=user_in.email, password=user_in.password)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Inactive user account.",
-        )
-    
-    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        subject=user.email,
-        expires_delta=access_token_expires,
-    )
-    return Token(
-        access_token=access_token,
-        token_type="bearer",
-        user=user,
-    )
+    """Standard JSON login. Returns a short-lived access token and a refresh token."""
+    return await _login(db, request, user_in.email, user_in.password)
 
 
 @router.post(
@@ -84,33 +103,62 @@ async def login(
     summary="OAuth2 compatible form login (for Swagger UI Authorize button)",
 )
 async def login_access_token(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
 ):
     """OAuth2 form-based login for interactive API docs (Swagger /docs)."""
-    user = await authenticate_user(db, email=form_data.username, password=form_data.password)
-    if not user:
+    return await _login(db, request, form_data.username, form_data.password)
+
+
+@router.post(
+    "/refresh",
+    response_model=Token,
+    summary="Exchange a refresh token for a new access + refresh token pair",
+)
+async def refresh(
+    body: RefreshRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Rotate the refresh token. The old refresh token stops working immediately;
+    reusing it revokes the whole session."""
+    try:
+        pair = await rotate_refresh_token(db, body.refresh_token, **_client_meta(request))
+    except InvalidRefreshToken:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password.",
+            detail="Invalid or expired refresh token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Inactive user account.",
-        )
-    
-    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        subject=user.email,
-        expires_delta=access_token_expires,
-    )
-    return Token(
-        access_token=access_token,
-        token_type="bearer",
-        user=user,
-    )
+    return _to_token(pair)
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Logout this session (revoke its refresh token)",
+)
+async def logout(
+    body: LogoutRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke the given refresh token's session. Idempotent."""
+    await revoke_refresh_token(db, body.refresh_token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/logout-all",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Logout from all devices (revoke every refresh token)",
+)
+async def logout_all(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await revoke_all_user_tokens(db, current_user.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(
@@ -119,7 +167,7 @@ async def login_access_token(
     summary="Get current logged-in user profile",
 )
 async def read_current_user(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_user),
 ):
     """Retrieve details of the currently authenticated user."""
     return current_user

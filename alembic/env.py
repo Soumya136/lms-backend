@@ -1,8 +1,5 @@
 import os
 import sys
-from app.core.database import Base
-from app.domain.auth.models import User
-from app.core.config import settings
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
 from logging.config import fileConfig
@@ -12,12 +9,12 @@ from sqlalchemy import pool
 
 from alembic import context
 
+from app.core.config import settings
+
 # Import your models here so Alembic can see them
 from app.core.database import Base
-from app.domain.auth.models import User 
-
-from app.domain.auth.models import User
-from app.domain.courses.models import Course, Module, Lesson
+from app.domain.auth.models import User, RefreshToken  # noqa: F401
+from app.domain.courses.models import Course, Module, Lesson  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
